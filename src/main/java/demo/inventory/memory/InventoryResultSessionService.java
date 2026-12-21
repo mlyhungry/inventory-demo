@@ -180,6 +180,10 @@ public class InventoryResultSessionService {
                     WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
                     """, projectId, ownerId, sessionId);
             if (updated != 1) throw new AgentQueryException("会话不存在或无权访问");
+            jdbc.update("""
+                    UPDATE inv_operation SET status = 'CANCELLED', updated_time = CURRENT_TIMESTAMP(6)
+                    WHERE project_id = ? AND owner_id = ? AND session_id = ? AND status = 'PREPARED'
+                    """, projectId, ownerId, sessionId);
         });
     }
 
