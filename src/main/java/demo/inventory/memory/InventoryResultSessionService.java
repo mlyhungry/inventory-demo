@@ -180,7 +180,8 @@ public class InventoryResultSessionService {
     public long claimMessage(String ownerId, String sessionId, String clientMessageId) {
         if (clientMessageId == null || !MESSAGE_KEY.matcher(clientMessageId).matches()) throw invalid();
         scopes.current(ownerId, clientMessageId, sessionId);
-        Instant until = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class).toInstant().plusSeconds(300);
+        // 模型最多 8 轮且单轮请求超时 40 秒，租约覆盖正常上限并保留故障接管期限。
+        Instant until = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class).toInstant().plusSeconds(600);
         int updated = jdbc.update("""
                 UPDATE inv_session SET active_message_id = ?,
                     message_lease_until = ?,
