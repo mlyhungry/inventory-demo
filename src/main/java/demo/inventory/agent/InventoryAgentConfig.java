@@ -27,7 +27,7 @@ public class InventoryAgentConfig {
     }
 
     @Bean
-    AgentScopedReferenceStore stockReferenceStore(StringRedisTemplate redis, ObjectMapper mapper) {
+    public AgentScopedReferenceStore stockReferenceStore(StringRedisTemplate redis, ObjectMapper mapper) {
         return new AgentScopedReferenceStore("inventory:agent:result-ref", new AgentScopedReferenceStore.Port() {
             public boolean putIfAbsent(String key, AgentScopedReferenceStore.Payload value, Duration ttl) {
                 try {

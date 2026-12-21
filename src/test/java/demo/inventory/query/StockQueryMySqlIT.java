@@ -2,15 +2,21 @@ package demo.inventory.query;
 
 import com.mm.fruits.agent.core.*;
 import demo.inventory.security.WarehouseScopeService;
+import demo.inventory.memory.InventoryResultSessionService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
+import java.util.HashMap;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -56,7 +62,33 @@ class StockQueryMySqlIT {
             assertEquals(List.of(base + 1, base + 2, base + 3),
                     result.rows().stream().map(row -> row.get("stockId")).toList());
             assertEquals(3, result.totalRows());
+            Map<String, AgentScopedReferenceStore.Payload> cache = new HashMap<>();
+            var store = new AgentScopedReferenceStore("inventory:agent:result-ref", new AgentScopedReferenceStore.Port() {
+                public boolean putIfAbsent(String key, AgentScopedReferenceStore.Payload payload, Duration ttl) {
+                    return cache.putIfAbsent(key, payload) == null;
+                }
+                public AgentScopedReferenceStore.Payload get(String key) { return cache.get(key); }
+            });
+            var scopedEngine = new AgentQueryEngine(registry,
+                    new StockQueryDataSource(new NamedParameterJdbcTemplate(dataSource), project), store,
+                    new AgentReferenceSemantics().register("stock", "stockId", "stock-row"));
+            var manager = new DataSourceTransactionManager(dataSource);
+            var sessionService = new InventoryResultSessionService(jdbc, new WarehouseScopeService(jdbc, project),
+                    new StockSnapshotQueryService(scopedEngine, new NamedParameterJdbcTemplate(dataSource), manager, project),
+                    scopedEngine, new ObjectMapper().findAndRegisterModules(), manager, project);
+            String session = sessionService.createSession("42");
+            var m1 = sessionService.query("42", session, "m1", null, null, null);
+            jdbc.update("""
+                    INSERT INTO inv_stock(stock_id,project_id,warehouse_code,sku,on_hand,reserved,safety_qty,target_qty,enabled,version)
+                    VALUES(?, ?, 'A', 'P05', 2, 1, 5, 10, TRUE, 1)
+                    """, base + 5, project);
+            var m2 = sessionService.query("42", session, "m2", 3, m1.resultVersion(), m1.referenceToken());
+            assertEquals(List.of(base + 1, base + 2),
+                    m2.rows().stream().map(row -> ((Number) row.get("stockId")).longValue()).toList());
+            assertEquals(2, sessionService.history("42", session).size());
         } finally {
+            jdbc.update("DELETE FROM inv_message WHERE project_id = ?", project);
+            jdbc.update("DELETE FROM inv_session WHERE project_id = ?", project);
             jdbc.update("DELETE FROM inv_stock WHERE project_id = ?", project);
             jdbc.update("DELETE FROM inv_grant WHERE project_id = ?", project);
         }

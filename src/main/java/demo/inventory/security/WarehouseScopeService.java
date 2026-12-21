@@ -26,12 +26,21 @@ public class WarehouseScopeService {
     }
 
     public Scope current(String subjectId, String requestId, String sessionId) {
+        return read(subjectId, requestId, sessionId, false);
+    }
+
+    public Scope currentForUpdate(String subjectId, String requestId, String sessionId) {
+        return read(subjectId, requestId, sessionId, true);
+    }
+
+    private Scope read(String subjectId, String requestId, String sessionId, boolean lock) {
         if (subjectId == null || subjectId.isBlank()) throw new AccessDeniedException("缺少用户身份");
         List<Grant> grants = jdbc.query("""
                 SELECT warehouse_code, role_name, auth_version FROM inv_grant
                 WHERE project_id = ? AND user_id = ? AND active = TRUE
                 ORDER BY warehouse_code, role_name
-                """, (rs, n) -> new Grant(rs.getString(1), rs.getString(2), rs.getLong(3)), projectId, subjectId);
+                """ + (lock ? " FOR UPDATE" : ""),
+                (rs, n) -> new Grant(rs.getString(1), rs.getString(2), rs.getLong(3)), projectId, subjectId);
         if (grants.isEmpty()) throw new AccessDeniedException("当前用户无仓库授权");
         Set<String> roles = new TreeSet<>();
         StringBuilder canonical = new StringBuilder();
