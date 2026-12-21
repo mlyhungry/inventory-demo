@@ -58,14 +58,29 @@ public class InventoryResultSessionService {
         return sessionId;
     }
 
+    public List<String> listSessions(String ownerId) {
+        scopes.current(ownerId, "list", null);
+        return jdbc.query("""
+                SELECT session_id FROM inv_session WHERE project_id = ? AND owner_id = ? AND active = TRUE
+                ORDER BY created_at DESC, session_id DESC
+                """, (rs, n) -> rs.getString(1), projectId, ownerId);
+    }
+
     public QueryReply query(String ownerId, String sessionId, String clientMessageId,
                             Integer maxAvailable, Long baseResultVersion, String withinRef) {
+        return query(ownerId, sessionId, clientMessageId, maxAvailable, baseResultVersion, withinRef, null);
+    }
+
+    public QueryReply query(String ownerId, String sessionId, String clientMessageId,
+                            Integer maxAvailable, Long baseResultVersion, String withinRef,
+                            String originalRequestDigest) {
         if (sessionId == null || !uuid(sessionId) || clientMessageId == null
                 || !MESSAGE_KEY.matcher(clientMessageId).matches() || maxAvailable != null && maxAvailable < 0
                 || (withinRef == null) != (baseResultVersion == null)) throw invalid();
         var scope = scopes.current(ownerId, clientMessageId, sessionId);
         String digest = digest(sessionId + "\u001f" + maxAvailable + "\u001f" + baseResultVersion + "\u001f" + withinRef);
-        QueryReply prior = priorReply(ownerId, clientMessageId, digest, scope.authorizationVersion(), sessionId);
+        String requestDigest = originalRequestDigest == null ? digest : originalRequestDigest;
+        QueryReply prior = priorReply(ownerId, clientMessageId, requestDigest, scope.authorizationVersion(), sessionId);
         if (prior != null) return prior;
         State state = requireState(ownerId, sessionId);
         List<Long> withinIds = null;
@@ -116,14 +131,15 @@ public class InventoryResultSessionService {
             if (updated != 1) throw new AgentQueryException("会话结果已变化，请重新查询");
             jdbc.update("""
                     INSERT INTO inv_message(project_id,owner_id,session_id,client_message_id,direction,
-                                            request_digest,status,authorization_version)
-                    VALUES(?,?,?,?,'USER',?,'COMPLETE',?)
-                    """, projectId, ownerId, sessionId, clientMessageId, digest, scope.authorizationVersion());
+                                            request_digest,original_request_digest,status,authorization_version)
+                    VALUES(?,?,?,?,'USER',?,?,'COMPLETE',?)
+                    """, projectId, ownerId, sessionId, clientMessageId, digest, requestDigest, scope.authorizationVersion());
             jdbc.update("""
                     INSERT INTO inv_message(project_id,owner_id,session_id,client_message_id,direction,
-                                            request_digest,status,display_json,authorization_version)
-                    VALUES(?,?,?,?,'ASSISTANT',?,'COMPLETE',?,?)
-                    """, projectId, ownerId, sessionId, clientMessageId, digest, json(reply), scope.authorizationVersion());
+                                            request_digest,original_request_digest,status,display_json,authorization_version)
+                    VALUES(?,?,?,?,'ASSISTANT',?,?,'COMPLETE',?,?)
+                    """, projectId, ownerId, sessionId, clientMessageId, digest, requestDigest,
+                    json(reply), scope.authorizationVersion());
         });
         return reply;
     }
@@ -151,6 +167,13 @@ public class InventoryResultSessionService {
                 """, (rs, n) -> scope.authorizationVersion().equals(rs.getString("authorization_version"))
                 ? parseReply(rs.getString("display_json")) : null, projectId, ownerId, sessionId).stream()
                 .filter(java.util.Objects::nonNull).toList();
+    }
+
+    public QueryReply replayMessage(String ownerId, String sessionId, String clientMessageId,
+                                    String originalRequestDigest) {
+        var scope = scopes.current(ownerId, clientMessageId, sessionId);
+        return priorReply(ownerId, clientMessageId, originalRequestDigest,
+                scope.authorizationVersion(), sessionId);
     }
 
     public void cancelCurrent(String ownerId, String sessionId) {
@@ -190,7 +213,7 @@ public class InventoryResultSessionService {
     private QueryReply priorReply(String ownerId, String messageId, String digest, String authorizationVersion,
                                   String sessionId) {
         var rows = jdbc.query("""
-                SELECT session_id,request_digest,authorization_version,display_json FROM inv_message
+                SELECT session_id,COALESCE(original_request_digest,request_digest),authorization_version,display_json FROM inv_message
                 WHERE project_id = ? AND owner_id = ? AND client_message_id = ? AND direction = 'ASSISTANT'
                 """, (rs, n) -> new Prior(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
                 projectId, ownerId, messageId);

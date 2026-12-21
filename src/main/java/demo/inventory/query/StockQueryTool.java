@@ -16,7 +16,8 @@ public final class StockQueryTool implements AgentTool {
     @Override
     public AgentToolDefinition definition() {
         return new AgentToolDefinition("query_stock", "查询当前用户授权仓库的低库存",
-                Map.of("type", "object", "properties", Map.of("maxAvailable", Map.of("type", "integer")),
+                Map.of("type", "object", "properties", Map.of("maxAvailable", Map.of("type", List.of("integer", "null"))),
+                        "required", List.of("maxAvailable"),
                         "additionalProperties", false), Set.of("stock_planner", "stock_viewer"), true);
     }
 

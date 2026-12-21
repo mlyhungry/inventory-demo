@@ -8,7 +8,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /** 客户端只接收可公开的固定错误；内部异常由服务端记录。 */
-@RestControllerAdvice(assignableTypes = RestockOperationController.class)
+@RestControllerAdvice(assignableTypes = {RestockOperationController.class,
+        demo.inventory.agent.InventoryChatController.class})
 public class OperationErrorAdvice {
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ErrorBody> denied(AccessDeniedException exception) {

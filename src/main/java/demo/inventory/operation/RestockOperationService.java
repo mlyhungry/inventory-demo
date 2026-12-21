@@ -57,11 +57,17 @@ public class RestockOperationService {
     }
 
     public View preview(String owner, String session, String requestKey, long resultVersion, String reference) {
+        return preview(owner, session, requestKey, resultVersion, reference, null);
+    }
+
+    public View preview(String owner, String session, String requestKey, long resultVersion, String reference,
+                        String originalRequestDigest) {
         requireEnabled();
         if (owner == null || session == null || requestKey == null || !KEY.matcher(requestKey).matches()
                 || resultVersion < 1 || reference == null || reference.isBlank()) throw invalid();
         String commandDigest = hash(session + "\u001f" + resultVersion + "\u001f" + reference);
-        View replay = replayByKey(owner, session, requestKey, commandDigest);
+        String requestDigest = originalRequestDigest == null ? commandDigest : originalRequestDigest;
+        View replay = replayByKey(owner, session, requestKey, commandDigest, requestDigest);
         if (replay != null) return replay;
         var selected = sessions.currentSelection(owner, session, resultVersion);
         if (!selected.selection().token().equals(reference)) throw invalid();
@@ -82,12 +88,12 @@ public class RestockOperationService {
                             action_name,request_digest,command_digest,authorization_version,snapshot_json,snapshot_digest,status,
                             expire_time,created_user)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,'PREPARED',?,?)
-                        """, operation, project, owner, session, requestKey, ACTION, commandDigest,
+                        """, operation, project, owner, session, requestKey, ACTION, requestDigest,
                         commandDigest, scope.authorizationVersion(), snapshot, hash(snapshot), Timestamp.from(expires), owner);
                 return new View(operation, "PREPARED", expires, lines, null);
             });
         } catch (DataIntegrityViolationException duplicate) {
-            View winner = replayByKey(owner, session, requestKey, commandDigest);
+            View winner = replayByKey(owner, session, requestKey, commandDigest, requestDigest);
             if (winner != null) return winner;
             throw duplicate;
         }
@@ -104,6 +110,23 @@ public class RestockOperationService {
 
     public View cancel(String owner, String operation) {
         return apply(owner, operation, AgentOperationPolicy.Intent.CANCEL);
+    }
+
+    public View findByRequest(String owner, String session, String requestKey) {
+        return findByRequest(owner, session, requestKey, null);
+    }
+
+    public View findByRequest(String owner, String session, String requestKey, String originalRequestDigest) {
+        if (owner == null || session == null || requestKey == null || !KEY.matcher(requestKey).matches())
+            throw invalid();
+        var rows = jdbc.query("""
+                SELECT operation_id,request_digest FROM inv_operation WHERE project_id = ? AND owner_id = ?
+                    AND session_id = ? AND request_key = ?
+                """, (rs, n) -> new RequestRow(rs.getString(1), rs.getString(2)), project, owner, session, requestKey);
+        if (rows.isEmpty()) return null;
+        if (originalRequestDigest != null && !originalRequestDigest.equals(rows.getFirst().digest()))
+            throw new AgentQueryException("请求键已用于不同操作");
+        return get(owner, rows.getFirst().operation());
     }
 
     private View apply(String owner, String operation, AgentOperationPolicy.Intent intent) {
@@ -178,15 +201,16 @@ public class RestockOperationService {
         });
     }
 
-    private View replayByKey(String owner, String session, String key, String digest) {
+    private View replayByKey(String owner, String session, String key, String commandDigest, String requestDigest) {
         var rows = jdbc.query("""
-                SELECT operation_id,session_id,action_name,command_digest FROM inv_operation
+                SELECT operation_id,session_id,action_name,command_digest,request_digest FROM inv_operation
                 WHERE project_id = ? AND owner_id = ? AND request_key = ?
-                """, (rs, n) -> new Replay(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
+                """, (rs, n) -> new Replay(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)),
                 project, owner, key);
         if (rows.isEmpty()) return null;
         Replay prior = rows.getFirst();
-        if (!session.equals(prior.session()) || !AgentOperationPolicy.matches(prior.action(), prior.digest(), ACTION, digest))
+        if (!session.equals(prior.session()) || !AgentOperationPolicy.matches(prior.action(), prior.commandDigest(), ACTION, commandDigest)
+                || !requestDigest.equals(prior.requestDigest()))
             throw new AgentQueryException("请求键已用于不同操作");
         return get(owner, prior.operation());
     }
@@ -318,7 +342,8 @@ public class RestockOperationService {
 
     private AgentQueryException invalid() { return new AgentQueryException("补货候选或请求无效，请重新查询"); }
 
-    private record Replay(String operation, String session, String action, String digest) { }
+    private record Replay(String operation, String session, String action, String commandDigest, String requestDigest) { }
+    private record RequestRow(String operation, String digest) { }
     private record Row(String operation, String session, String status, Instant expires, String snapshot,
                        String snapshotDigest, Long todoId, String receipt, String authorizationVersion) { }
     public record Line(long stockId, String warehouse, String sku, int onHand, int reserved, int safety,
