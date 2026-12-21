@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
@@ -142,10 +143,79 @@ class InventoryChatServiceTest {
         }
     }
 
+    @Test
+    void tenIndependentSessionsUseOnlyRegisteredToolsAndNeverAutoConfirm() {
+        for (int i = 0; i < 10; i++) {
+            String sid = sessions.createSession("42");
+            var first = chats.chat("42", new InventoryChatService.Input(sid, "cycle-" + i + "-1",
+                    "查低库存", false, null), script("query_stock", Map.of()));
+            var second = chats.chat("42", new InventoryChatService.Input(sid, "cycle-" + i + "-2",
+                    "其中可用不超过三件", true, first.query().resultVersion()),
+                    script("query_stock", Map.of("maxAvailable", 3)));
+            var preview = chats.chat("42", new InventoryChatService.Input(sid, "cycle-" + i + "-3",
+                    "为这些准备本人补货待办", true, second.query().resultVersion()),
+                    script("prepare_restock_todo", Map.of("ref", second.query().referenceToken())));
+            assertEquals(3, first.query().rows().size());
+            assertEquals(2, second.query().rows().size());
+            assertEquals("PREPARED", preview.preview().status());
+            assertEquals(6, first.modelTurns() + second.modelTurns() + preview.modelTurns());
+            assertEquals(3, first.toolCalls() + second.toolCalls() + preview.toolCalls());
+        }
+        assertEquals(10L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_operation", Long.class));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_todo", Long.class));
+    }
+
+    @Test
+    void foreignToolNamesCannotReachBusinessExecutor() {
+        String sid = sessions.createSession("42");
+        var turns = new AtomicInteger();
+        AgentModelProvider rogue = request -> turns.getAndIncrement() == 0
+                ? new AgentModelResponse("r1", "", List.of(new AgentToolCall("c1", "prepare_personal_todo", Map.of())), null)
+                : new AgentModelResponse("r2", "已完成", List.of(), null);
+        var reply = chats.chat("42", new InventoryChatService.Input(sid, "rogue-1", "创建 Mango 待办", false, null), rogue);
+        assertEquals("CLARIFY", reply.kind());
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_operation", Long.class));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_todo", Long.class));
+    }
+
+    @Test
+    void viewerSeesQueryOnlyAndUnlicensedUserNeverCallsModel() {
+        jdbc.update("""
+                INSERT INTO inv_grant(project_id,user_id,warehouse_code,role_name,active,auth_version)
+                VALUES('inventory-demo','43','A','stock_viewer',TRUE,1)
+                """);
+        String sid = sessions.createSession("43");
+        var calls = new AtomicInteger();
+        var query = chats.chat("43", new InventoryChatService.Input(sid, "viewer-1", "查低库存", false, null), request -> {
+            assertEquals(List.of("query_stock"), request.tools().stream().map(AgentToolDefinition::name).toList());
+            return calls.getAndIncrement() == 0
+                    ? new AgentModelResponse("r1", "", List.of(new AgentToolCall("c1", "query_stock", Map.of())), null)
+                    : new AgentModelResponse("r2", "", List.of(), null);
+        });
+        assertEquals("QUERY", query.kind());
+        assertEquals(3, query.query().rows().size());
+        var preview = chats.chat("43", new InventoryChatService.Input(sid, "viewer-2",
+                "给这些建补货待办", true, query.query().resultVersion()), request -> {
+            assertEquals(List.of("query_stock"), request.tools().stream().map(AgentToolDefinition::name).toList());
+            return request.toolResults().isEmpty()
+                    ? new AgentModelResponse("r3", "", List.of(new AgentToolCall("c2", "prepare_restock_todo",
+                    Map.of("ref", query.query().referenceToken()))), null)
+                    : new AgentModelResponse("r4", "", List.of(), null);
+        });
+        assertEquals("CLARIFY", preview.kind());
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_operation", Long.class));
+        assertThrows(RuntimeException.class, () -> chats.chat("45", new InventoryChatService.Input(sid,
+                "denied-1", "查低库存", false, null), request -> {
+            throw new AssertionError("无授权用户不应调用模型");
+        }));
+    }
+
     private AgentModelProvider script(String tool, Map<String, Object> args) {
         var calls = new AtomicInteger();
         return request -> {
             if (calls.getAndIncrement() == 0) {
+                assertEquals(Set.of("query_stock", "prepare_restock_todo"),
+                        request.tools().stream().map(AgentToolDefinition::name).collect(java.util.stream.Collectors.toSet()));
                 assertTrue(request.tools().stream().anyMatch(def -> def.name().equals(tool)));
                 assertTrue(request.toolResults().isEmpty());
                 return new AgentModelResponse("response-1", "", List.of(new AgentToolCall("call-1", tool, args)), null);
