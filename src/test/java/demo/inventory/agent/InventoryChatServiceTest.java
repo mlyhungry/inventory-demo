@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class InventoryChatServiceTest {
     private JdbcTemplate jdbc;
+    private WarehouseScopeService scopes;
     private InventoryResultSessionService sessions;
     private RestockOperationService operations;
     private InventoryChatService chats;
@@ -47,7 +48,7 @@ class InventoryChatServiceTest {
         var named = new NamedParameterJdbcTemplate(database);
         var manager = new DataSourceTransactionManager(database);
         var mapper = new ObjectMapper().findAndRegisterModules();
-        var scopes = new WarehouseScopeService(jdbc, "inventory-demo");
+        scopes = new WarehouseScopeService(jdbc, "inventory-demo");
         var registry = new AgentSchemaRegistry();
         registry.register(StockSchema.definition());
         Map<String, AgentScopedReferenceStore.Payload> cache = new HashMap<>();
@@ -140,6 +141,116 @@ class InventoryChatServiceTest {
             release.countDown();
             assertInstanceOf(CancellationException.class, assertThrows(ExecutionException.class, pending::get).getCause());
             assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_message", Long.class));
+        }
+    }
+
+    @Test
+    void anotherInstanceCannotStartSecondMessageWhileSessionIsClaimed() throws Exception {
+        String sid = sessions.createSession("42");
+        var other = new InventoryChatService(sessions, operations, scopes, new AgentEngine(), true, true);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var pending = executor.submit(() -> chats.chat("42", new InventoryChatService.Input(
+                    sid, "first", "查低库存", false, null), request -> {
+                started.countDown();
+                try { assertTrue(release.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                return new AgentModelResponse("r", "稍后重试", List.of(), null);
+            }));
+            assertTrue(started.await(3, TimeUnit.SECONDS));
+            var busy = assertThrows(AgentQueryException.class, () -> other.chat("42",
+                    new InventoryChatService.Input(sid, "second", "查低库存", false, null),
+                    request -> { throw new AssertionError("BUSY 不应调用模型"); }));
+            assertTrue(busy.getMessage().contains("正在处理"));
+            release.countDown();
+            assertEquals("CLARIFY", pending.get().kind());
+            assertEquals("CLARIFY", other.chat("42", new InventoryChatService.Input(
+                    sid, "second", "查低库存", false, null),
+                    request -> new AgentModelResponse("r2", "", List.of(), null)).kind());
+        }
+    }
+
+    @Test
+    void expiredLeaseTakeoverFencesOldToolAndOldRelease() throws Exception {
+        String sid = sessions.createSession("42");
+        var other = new InventoryChatService(sessions, operations, scopes, new AgentEngine(), true, true);
+        var firstStarted = new CountDownLatch(1);
+        var firstRelease = new CountDownLatch(1);
+        var secondStarted = new CountDownLatch(1);
+        var secondRelease = new CountDownLatch(1);
+        var firstTurns = new AtomicInteger();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> chats.chat("42", new InventoryChatService.Input(
+                    sid, "old", "查低库存", false, null), request -> {
+                if (firstTurns.incrementAndGet() == 1) {
+                    firstStarted.countDown();
+                    try { assertTrue(firstRelease.await(3, TimeUnit.SECONDS)); }
+                    catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                    return new AgentModelResponse("r1", "", List.of(
+                            new AgentToolCall("c1", "query_stock", Map.of())), null);
+                }
+                return new AgentModelResponse("r2", "", List.of(), null);
+            }));
+            assertTrue(firstStarted.await(3, TimeUnit.SECONDS));
+            jdbc.update("UPDATE inv_session SET message_lease_until = TIMESTAMP '2000-01-01 00:00:00' WHERE session_id = ?", sid);
+            var second = executor.submit(() -> other.chat("42", new InventoryChatService.Input(
+                    sid, "new", "查低库存", false, null), request -> {
+                secondStarted.countDown();
+                try { assertTrue(secondRelease.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                return new AgentModelResponse("r3", "", List.of(), null);
+            }));
+            assertTrue(secondStarted.await(3, TimeUnit.SECONDS));
+            firstRelease.countDown();
+            assertEquals("CLARIFY", first.get().kind());
+            assertEquals("new", jdbc.queryForObject("SELECT active_message_id FROM inv_session WHERE session_id = ?",
+                    String.class, sid));
+            assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_message", Long.class));
+            secondRelease.countDown();
+            assertEquals("CLARIFY", second.get().kind());
+            assertNull(jdbc.queryForObject("SELECT active_message_id FROM inv_session WHERE session_id = ?",
+                    String.class, sid));
+        }
+    }
+
+    @Test
+    void expiredLeaseTakeoverFencesOldPreviewWrite() throws Exception {
+        String sid = sessions.createSession("42");
+        var query = sessions.query("42", sid, "setup", null, null, null);
+        var other = new InventoryChatService(sessions, operations, scopes, new AgentEngine(), true, true);
+        var firstStarted = new CountDownLatch(1);
+        var firstRelease = new CountDownLatch(1);
+        var secondStarted = new CountDownLatch(1);
+        var secondRelease = new CountDownLatch(1);
+        var turns = new AtomicInteger();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> chats.chat("42", new InventoryChatService.Input(
+                    sid, "old-preview", "为这些建补货待办", true, query.resultVersion()), request -> {
+                if (turns.incrementAndGet() == 1) {
+                    firstStarted.countDown();
+                    try { assertTrue(firstRelease.await(3, TimeUnit.SECONDS)); }
+                    catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                    return new AgentModelResponse("r1", "", List.of(new AgentToolCall("c1",
+                            "prepare_restock_todo", Map.of("ref", query.referenceToken()))), null);
+                }
+                return new AgentModelResponse("r2", "", List.of(), null);
+            }));
+            assertTrue(firstStarted.await(3, TimeUnit.SECONDS));
+            jdbc.update("UPDATE inv_session SET message_lease_until = TIMESTAMP '2000-01-01 00:00:00' WHERE session_id = ?", sid);
+            var second = executor.submit(() -> other.chat("42", new InventoryChatService.Input(
+                    sid, "new-preview", "再查一次", false, null), request -> {
+                secondStarted.countDown();
+                try { assertTrue(secondRelease.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                return new AgentModelResponse("r3", "", List.of(), null);
+            }));
+            assertTrue(secondStarted.await(3, TimeUnit.SECONDS));
+            firstRelease.countDown();
+            assertEquals("CLARIFY", first.get().kind());
+            assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_operation", Long.class));
+            secondRelease.countDown();
+            assertEquals("CLARIFY", second.get().kind());
         }
     }
 

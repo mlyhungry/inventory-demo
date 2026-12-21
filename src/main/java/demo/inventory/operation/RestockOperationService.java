@@ -62,6 +62,11 @@ public class RestockOperationService {
 
     public View preview(String owner, String session, String requestKey, long resultVersion, String reference,
                         String originalRequestDigest) {
+        return preview(owner, session, requestKey, resultVersion, reference, originalRequestDigest, null);
+    }
+
+    public View preview(String owner, String session, String requestKey, long resultVersion, String reference,
+                        String originalRequestDigest, Long claimGeneration) {
         requireEnabled();
         if (owner == null || session == null || requestKey == null || !KEY.matcher(requestKey).matches()
                 || resultVersion < 1 || reference == null || reference.isBlank()) throw invalid();
@@ -74,7 +79,7 @@ public class RestockOperationService {
         if (selected.ids().isEmpty() || selected.ids().size() > 20) throw new AgentQueryException("补货候选须为 1 至 20 行");
         try {
             return writes.execute(tx -> {
-                lockSession(owner, session, resultVersion);
+                lockSession(owner, session, resultVersion, requestKey, claimGeneration);
                 var scope = scopes.currentForUpdate(owner, requestKey, session);
                 if (!scope.authorizationVersion().equals(selected.scope().authorizationVersion())) throw invalid();
                 List<Line> lines = loadLines(selected.ids(), true);
@@ -242,11 +247,17 @@ public class RestockOperationService {
         if (rows.isEmpty()) throw new AgentQueryException("操作会话不存在");
     }
 
-    private void lockSession(String owner, String session, long version) {
+    private void lockSession(String owner, String session, long version, String requestKey, Long claimGeneration) {
+        String leaseGuard = claimGeneration == null
+                ? " AND (active_message_id IS NULL OR message_lease_until <= CURRENT_TIMESTAMP(6))"
+                : " AND active_message_id = ? AND message_generation = ? AND message_lease_until > CURRENT_TIMESTAMP(6)";
+        Object[] args = claimGeneration == null
+                ? new Object[]{project, owner, session}
+                : new Object[]{project, owner, session, requestKey, claimGeneration};
         var rows = jdbc.query("""
                 SELECT result_version FROM inv_session WHERE project_id = ? AND owner_id = ?
-                    AND session_id = ? AND active = TRUE FOR UPDATE
-                """, (rs, n) -> rs.getLong(1), project, owner, session);
+                    AND session_id = ? AND active = TRUE
+                """ + leaseGuard + " FOR UPDATE", (rs, n) -> rs.getLong(1), args);
         if (rows.size() != 1 || rows.getFirst() != version) throw invalid();
     }
 

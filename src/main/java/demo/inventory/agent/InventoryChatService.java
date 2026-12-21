@@ -61,6 +61,17 @@ public class InventoryChatService {
                 ? sessions.currentSelection(owner, input.sessionId(), input.baseResultVersion()) : null;
         String selectedRef = selected == null ? null : selected.selection().token();
         List<Long> selectedIds = selected == null ? null : selected.ids();
+        long claimGeneration = sessions.claimMessage(owner, input.sessionId(), input.clientMessageId());
+        try {
+            return runClaimed(owner, input, model, scope.principal(), selectedRef, selectedIds,
+                    requestDigest, claimGeneration);
+        } finally {
+            sessions.releaseMessage(owner, input.sessionId(), input.clientMessageId(), claimGeneration);
+        }
+    }
+
+    private Reply runClaimed(String owner, Input input, AgentModelProvider model, AgentPrincipal principal,
+                             String selectedRef, List<Long> selectedIds, String requestDigest, long claimGeneration) {
         var queryTool = new AgentTool() {
             public AgentToolDefinition definition() {
                 return new AgentToolDefinition("query_stock", "查询本人授权仓库的低库存；maxAvailable 为可用件数上限",
@@ -73,7 +84,7 @@ public class InventoryChatService {
                     throw new AgentQueryException("库存查询参数无效");
                 Integer max = parseMax(arguments.get("maxAvailable"));
                 var reply = sessions.query(owner, input.sessionId(), input.clientMessageId(), max,
-                        input.baseResultVersion(), selectedRef, requestDigest);
+                        input.baseResultVersion(), selectedRef, requestDigest, claimGeneration);
                 return new AgentToolExecution(Map.of("count", reply.totalRows(), "complete", reply.complete()), reply);
             }
         };
@@ -89,7 +100,7 @@ public class InventoryChatService {
                         || selectedRef == null || !selectedRef.equals(ref) || selectedIds == null)
                     throw new AgentQueryException("当前结果引用无效，请重新查询");
                 var view = operations.preview(owner, input.sessionId(), input.clientMessageId(),
-                        input.baseResultVersion(), ref, requestDigest);
+                        input.baseResultVersion(), ref, requestDigest, claimGeneration);
                 return new AgentToolExecution(Map.of("status", view.status(), "lineCount", view.preview().size(),
                         "totalQty", view.preview().stream().mapToInt(RestockOperationService.Line::qty).sum()), view);
             }
@@ -107,7 +118,7 @@ public class InventoryChatService {
             throw new AgentQueryException("消息正在处理，请稍后用原消息号重试");
         AgentRunResult run;
         try {
-            run = engine.run(prompt, scope.principal(), model, tools, cancellation);
+            run = engine.run(prompt, principal, model, tools, cancellation);
         } finally {
             active.remove(activeKey, cancellation);
         }

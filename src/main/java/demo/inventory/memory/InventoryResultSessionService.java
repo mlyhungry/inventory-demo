@@ -74,6 +74,13 @@ public class InventoryResultSessionService {
     public QueryReply query(String ownerId, String sessionId, String clientMessageId,
                             Integer maxAvailable, Long baseResultVersion, String withinRef,
                             String originalRequestDigest) {
+        return query(ownerId, sessionId, clientMessageId, maxAvailable, baseResultVersion, withinRef,
+                originalRequestDigest, null);
+    }
+
+    public QueryReply query(String ownerId, String sessionId, String clientMessageId,
+                            Integer maxAvailable, Long baseResultVersion, String withinRef,
+                            String originalRequestDigest, Long claimGeneration) {
         if (sessionId == null || !uuid(sessionId) || clientMessageId == null
                 || !MESSAGE_KEY.matcher(clientMessageId).matches() || maxAvailable != null && maxAvailable < 0
                 || (withinRef == null) != (baseResultVersion == null)) throw invalid();
@@ -94,13 +101,20 @@ public class InventoryResultSessionService {
                     scope.authorizationVersion(), token).stream().map(Long::parseLong).toList();
         }
         long generation = state.generation() + 1;
+        String claimGuard = claimGeneration == null
+                ? " AND (active_message_id IS NULL OR message_lease_until <= CURRENT_TIMESTAMP(6))"
+                : " AND active_message_id = ? AND message_generation = ? AND message_lease_until > CURRENT_TIMESTAMP(6)";
+        Object[] claimArgs = claimGeneration == null
+                ? new Object[]{generation, projectId, ownerId, sessionId, state.resultVersion(), state.generation()}
+                : new Object[]{generation, projectId, ownerId, sessionId, state.resultVersion(), state.generation(),
+                    clientMessageId, claimGeneration};
         if (jdbc.update("""
                 UPDATE inv_session SET request_generation = ?, selection_json = NULL, snapshot_json = NULL,
                     authorization_version = NULL, result_expires_at = NULL,
                     updated_at = CURRENT_TIMESTAMP(6)
                 WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
                     AND result_version = ? AND request_generation = ?
-                """, generation, projectId, ownerId, sessionId, state.resultVersion(), state.generation()) != 1) {
+                """ + claimGuard, claimArgs) != 1) {
             throw new AgentQueryException("会话已有更新，请重新加载");
         }
         var bundle = stockQueries.query(scope.principal(), scope.authorizationVersion(), maxAvailable, withinIds);
@@ -120,14 +134,19 @@ public class InventoryResultSessionService {
             if (!scope.authorizationVersion().equals(currentScope.authorizationVersion())) {
                 throw new AgentQueryException("仓库授权已变化，请重新查询");
             }
+            Object[] publishArgs = claimGeneration == null
+                    ? new Object[]{nextVersion, json(selection), json(bundle.snapshots()), scope.authorizationVersion(),
+                        expiresAt == null ? null : Timestamp.from(expiresAt), projectId, ownerId, sessionId,
+                        state.resultVersion(), generation}
+                    : new Object[]{nextVersion, json(selection), json(bundle.snapshots()), scope.authorizationVersion(),
+                        expiresAt == null ? null : Timestamp.from(expiresAt), projectId, ownerId, sessionId,
+                        state.resultVersion(), generation, clientMessageId, claimGeneration};
             int updated = jdbc.update("""
                     UPDATE inv_session SET result_version = ?, selection_json = ?, snapshot_json = ?,
                         authorization_version = ?, result_expires_at = ?, updated_at = CURRENT_TIMESTAMP(6)
                     WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
                         AND result_version = ? AND request_generation = ?
-                    """, nextVersion, json(selection), json(bundle.snapshots()), scope.authorizationVersion(),
-                    expiresAt == null ? null : Timestamp.from(expiresAt), projectId, ownerId, sessionId,
-                    state.resultVersion(), generation);
+                    """ + claimGuard, publishArgs);
             if (updated != 1) throw new AgentQueryException("会话结果已变化，请重新查询");
             jdbc.update("""
                     INSERT INTO inv_message(project_id,owner_id,session_id,client_message_id,direction,
@@ -155,6 +174,33 @@ public class InventoryResultSessionService {
                 scope.authorizationVersion(), token);
         return new Selected(selection, ids.stream().map(Long::parseLong).toList(),
                 parseSnapshots(state.snapshotJson()), scope);
+    }
+
+    /** 在模型调用前由数据库认领会话，代次使过期接管后的旧请求无法写入。 */
+    public long claimMessage(String ownerId, String sessionId, String clientMessageId) {
+        if (clientMessageId == null || !MESSAGE_KEY.matcher(clientMessageId).matches()) throw invalid();
+        scopes.current(ownerId, clientMessageId, sessionId);
+        Instant until = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class).toInstant().plusSeconds(300);
+        int updated = jdbc.update("""
+                UPDATE inv_session SET active_message_id = ?,
+                    message_lease_until = ?,
+                    message_generation = message_generation + 1
+                WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
+                    AND (active_message_id IS NULL OR message_lease_until <= CURRENT_TIMESTAMP(6))
+                """, clientMessageId, Timestamp.from(until), projectId, ownerId, sessionId);
+        if (updated != 1) throw new AgentQueryException("会话消息正在处理，请稍后用原消息号重试");
+        return jdbc.queryForObject("""
+                SELECT message_generation FROM inv_session
+                WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active_message_id = ?
+                """, Long.class, projectId, ownerId, sessionId, clientMessageId);
+    }
+
+    public void releaseMessage(String ownerId, String sessionId, String clientMessageId, long generation) {
+        jdbc.update("""
+                UPDATE inv_session SET active_message_id = NULL, message_lease_until = NULL
+                WHERE project_id = ? AND owner_id = ? AND session_id = ?
+                    AND active_message_id = ? AND message_generation = ?
+                """, projectId, ownerId, sessionId, clientMessageId, generation);
     }
 
     public List<QueryReply> history(String ownerId, String sessionId) {
@@ -197,6 +243,8 @@ public class InventoryResultSessionService {
                 UPDATE inv_session SET request_generation = request_generation + 1,
                     result_version = result_version + 1, selection_json = NULL,
                     snapshot_json = NULL, authorization_version = NULL, result_expires_at = NULL,
+                    active_message_id = NULL, message_lease_until = NULL,
+                    message_generation = message_generation + 1,
                     updated_at = CURRENT_TIMESTAMP(6)
                 WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
                 """, projectId, ownerId, sessionId);
@@ -213,6 +261,8 @@ public class InventoryResultSessionService {
                     UPDATE inv_session SET active = FALSE, request_generation = request_generation + 1,
                         result_version = result_version + 1, selection_json = NULL, snapshot_json = NULL,
                         authorization_version = NULL, result_expires_at = NULL,
+                        active_message_id = NULL, message_lease_until = NULL,
+                        message_generation = message_generation + 1,
                         updated_at = CURRENT_TIMESTAMP(6)
                     WHERE project_id = ? AND owner_id = ? AND session_id = ? AND active = TRUE
                     """, projectId, ownerId, sessionId);
