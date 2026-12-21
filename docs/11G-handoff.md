@@ -83,11 +83,11 @@ mvn -s (Join-Path $bundle 'settings.xml') "-Dmaven.repo.local=$PWD/.local/handof
 | 归类 | 当前规模 | 主要内容与结论 |
 |---|---:|---|
 | 公共制品 A | `agent-core` 33 个 Java 文件、1035 非空行；`agent-responses` 1 个文件、94 非空行 | 相对提取前 `c9c921f`，核心新增 8 个文件、修改 2 个，协议新增 1 个；Mango 宿主 6 个生产文件改用共享规则。A 是一次性公共提取，不可算作库存节省代码量 |
-| 库存业务 B | 6 个文件、604 非空行 | 仓库授权、库存字典、固定 SQL、快照重算和补货事务；不能抽成无业务依赖核心 |
-| 库存宿主 C | 9 个文件、737 非空行 | Spring 装配、JWT、HTTP、模型配置、Redis 编解码、会话 MySQL 持久化与租约；会话数据库结构及事务在本项目 |
+| 库存业务 B | 8 个文件、661 非空行 | 仓库授权、库存字典、固定 SQL、快照重算、补货操作事务及业务 HTTP 映射；不能抽成无业务依赖核心 |
+| 库存宿主 C | 7 个文件、680 非空行 | JWT 鉴权、Spring 装配、会话/聊天 HTTP、模型配置、Redis 编解码、会话 MySQL 持久化与租约；会话数据库结构及事务在本项目 |
 | 可疑重复 D | 未发现另写一套模型循环、Responses 编解码、引用令牌作用域或操作状态机 | 两端 Redis JSON 端口、会话 CRUD 和错误映射仍分别装配；现在的业务字段、缓存前缀和数据库表不同。先保留在宿主，第三个消费者出现同样编码或租约逻辑时，再按实际重复行和故障率评估可选 Redis/存储适配包 |
 
-上述 A 的文件变动由 `git diff --name-status c9c921f 00d44e7 -- agent-core/src/main/java agent-responses/src/main/java mango-backend/src/main/java/com/mm/fruits/mango/agent` 得出；B/C 的分类与行数可对照库存 15 个生产 Java 文件复算。Mango 修改的原始差异为新增 171 行、删除 140 行，核心新增 478、删除 3 行，Responses 新增 106 行；这些是 Git 差异行（含空行），不可与当前非空行相加。库存另有 7 个 SQL 迁移文件、117 非空行，独立计数。库存 `application.yml` 用 14 个 `INV_*` 外部变量、1 个静态 project-id 绑定；测试另有 5 个 `INV_IT_*` 连接变量。**实际人工工时未记录**，不能从提交时间可靠推断，本次成本表将其列为未采集项，不编造节约百分比。
+上述 A 的文件变动由 `git diff --name-status c9c921f 00d44e7 -- agent-core/src/main/java agent-responses/src/main/java mango-backend/src/main/java/com/mm/fruits/mango/agent` 得出；B/C 合计覆盖库存 15 个生产 Java 文件，按非空行统计共 1341 行。库存 `InventorySecurityConfig` 归 C（JWT 鉴权），其余 8 个 query、warehouse-scope 与 operation 类归 B；6 个应用/会话/模型配置类归 C。Mango 修改的原始差异为新增 171 行、删除 140 行，核心新增 478、删除 3 行，Responses 新增 106 行；这些是 Git 差异行（含空行），不可与当前非空行相加。库存另有 7 个 SQL 迁移文件、117 非空行，独立计数。库存 `application.yml` 用 14 个 `INV_*` 外部变量、1 个静态 project-id 绑定；测试另有 5 个 `INV_IT_*` 连接变量。**实际人工工时未记录**，不能从提交时间可靠推断，本次成本表将其列为未采集项，不编造节约百分比。
 
 五个共用生产调用点：Mango `AgentChatService`/库存 `InventoryChatService` 使用 `AgentEngine`；Mango `QueryDataAgentTool`/库存 `StockSnapshotQueryService` 使用 `AgentQueryEngine` 与精确引用；Mango `AgentSessionContextStore`/库存 `InventoryResultSessionService` 使用 `AgentContinuationPolicy`；Mango `AgentActionService`/库存 `RestockOperationService` 使用 `AgentOperationPolicy`；Mango `OpenAiResponsesAgentProvider`/库存 `InventoryModelConfig` 使用 `ResponsesProtocolAdapter`。详细正反用例及测试结果见 11F 记录。两宿主仍各自实现业务权限、锁、事务和回执持久化，不能把这些说成公共库现有能力。
 
