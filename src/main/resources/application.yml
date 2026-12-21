@@ -1,0 +1,28 @@
+server:
+  port: 15110
+  servlet:
+    context-path: /inventory
+spring:
+  datasource:
+    url: ${INV_DB_URL:}
+    username: ${INV_DB_USER:}
+    password: ${INV_DB_PASSWORD:}
+  data:
+    redis:
+      url: ${INV_REDIS_URL:redis://localhost:6379}
+  flyway:
+    enabled: ${INV_FLYWAY_ENABLED:false}
+inventory:
+  agent:
+    project-id: inventory-demo
+    enabled: ${INV_AGENT_ENABLED:false}
+    restock-enabled: ${INV_RESTOCK_ENABLED:false}
+    model:
+      mode: ${INV_MODEL_MODE:disabled}
+      base-url: ${INV_MODEL_BASE_URL:}
+      name: ${INV_MODEL_NAME:}
+      api-key: ${INV_MODEL_API_KEY:}
+  security:
+    issuer: ${INV_JWT_ISSUER:inventory-demo-auth}
+    audience: ${INV_JWT_AUDIENCE:inventory-demo}
+    secret-base64: ${INV_JWT_SECRET_BASE64:}
