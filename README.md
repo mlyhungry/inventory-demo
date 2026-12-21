@@ -1,10 +1,10 @@
 # Inventory Demo Agent
 
-独立于 Fruits reactor 的库存验证项目。已完成 11C 查询、11D 续问、11E 本人补货待办操作，以及 11F 的库存 HTTP 主链：从独立 `agent-core`、`agent-responses` 0.2.0-rc.2 制品消费公共实现，包含库存 V1–V3.3 迁移、JWT 受众验证、仓库授权、固定低库存 SQL、短期精确结果引用、会话版本、预览、确认、取消与持久回执。双项目完整验收、真实模型和内部制品仓库仍待验证。
+独立于 Fruits reactor 的库存验证项目。已完成 11C 查询、11D 续问、11E 本人补货待办操作，以及 11F 的库存 HTTP 主链：从独立 `agent-core`、`agent-responses` 0.2.0-rc.2 制品消费公共实现，包含库存 V1–V3.3 迁移、JWT 受众验证、仓库授权、固定低库存 SQL、短期精确结果引用、会话版本、预览、确认、取消与持久回执。双项目剩余验收见 [11F 本地验证记录](docs/11F-local-validation.md)。本步经用户决定跳过真实模型，制品采用本地交付。
 
 ## 构建与配置
 
-Java 21、Maven 3.9。当前候选制品只在 Fruits 工作区的隔离文件仓库；运行 Maven 时用外部 settings 指向该仓库，不能把生产者源码或本机已安装的同版 JAR 作为独立接入依据。候选摘要见 Fruits 的 `zzDocs/业务Agent/10-11B4-rc2-制品重冻记录.md`。
+Java 21、Maven 3.9。可搬运的本地候选制品包位于工作区 `../agent-local-release/agent-0.2.0-rc.2/`，ZIP 和接入说明也在 `../agent-local-release/`。运行 Maven 时设置 `AGENT_LOCAL_REPO_URI` 指向解压后的仓库根目录，再用包内 `settings.xml`。不能把生产者源码或本机已安装的同版 JAR 作为独立接入依据。候选摘要见 Fruits 的 `zzDocs/业务Agent/10-11B4-rc2-制品重冻记录.md`。
 
 运行环境需要独立的 MySQL 8 数据库、Redis、JWT 发行方及至少 32 字节的 Base64 HS256 验签密钥。配置仅从 `INV_DB_URL`、`INV_DB_USER`、`INV_DB_PASSWORD`、`INV_REDIS_URL`、`INV_JWT_ISSUER`、`INV_JWT_AUDIENCE`、`INV_JWT_SECRET_BASE64` 等库存前缀变量读取。不得复用 Mango 的模型密钥、用户令牌或数据库。正式运行默认关闭 Flyway，迁移作业单独设置 `INV_FLYWAY_ENABLED=true`，按 V1–V3.3 核验 `flyway_schema_history` 后再用最小权限业务账号启动。V3.3 在会话表增加活动消息、十分钟租约和递增代次；旧版运行包不读取新增列，新包须先执行迁移。模型和写入开关默认关闭。
 
