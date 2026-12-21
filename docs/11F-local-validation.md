@@ -44,16 +44,24 @@
 
 随后用两库合法合成夹具把两端用户 `42` 的会话 UUID 设为同一值，两端各写 `collision-msg`，并在两端放入同一个操作 UUID。真实 HTTP 正向读取显示 Mango 历史只含 `MANGO_ONLY_MARKER`，库存该会话的查询历史为空；同号操作在库存为已成功的 17 件补货待办，在 Mango 为待确认的个人待办。只向 Mango 发确认后，Mango 的同号操作变为 `SUCCEEDED`，库存的状态和原 todoId 均不变。再分别停止库存、Mango 应用进程：存活端都能读取自己的成功回执。夹具首次用数据库 `NOW()` 设置过期时间，因隔离库和应用时区不同而得到 `EXPIRED`；修正夹具过期时间后重跑，以上断言通过。夹具与断言脚本在忽略目录 `.temp/agent-11f/CollisionFixture.java`、`CollisionAcceptance.ps1`、`ProcessIsolation.ps1`，尚未整理成可移植交付套件。
 
+对同号成功操作再次做他人访问负例：Mango 本端用户 42 和库存用户 42 均可正向读取；Mango 的另一个管理员、库存的 viewer 43 分别尝试 GET、确认、取消，Mango 返回 `success=false` 且无操作数据，库存返回 HTTP 409 且无回执，原所有者的成功回执不变。另在两套隔离库构造同一新操作 UUID 的待确认预览：两端各能读取自己的 `PREPARED`；Mango 取消后库存仍 `PREPARED`，库存再取消后 Mango 仍保持 `CANCELLED`，两库操作数量和库存待办数量均未增加。脚本在 Fruits 忽略目录 `.temp/agent-11f/OtherOwnerAcceptance.ps1`、`CancelCollisionAcceptance.ps1`；仅为本次隔离环境的夹具证据。
+
 数据库账号也已改用隔离测试专号：Mango MySQL 实例只建立 `mango_it` 并授权本实例 `fruits_agent_it` 库，库存实例只建立 `inventory_it` 并授权本实例 `inv_agent_it` 库。JDBC 实测两次本库 `flyway_schema_history` 可读，两次拿异端账号连另一实例均以 SQLState `28000` 拒绝；两份成品包再以专号启动，双方 HTTP 成功查得原业务回执。随机测试口令只在忽略目录 `db-users.env`，不进入文档或构建包。该证据证明当前“分 MySQL 实例、分账号”拓扑，不能推论共享 MySQL 实例的 ACL。
 
 异端工具注入也经两端真实 HTTP 验证：受控模型先向 Mango 请求 `query_stock`，向库存请求 `prepare_personal_todo`，再谎称“已创建业务单”。模型初始工具清单分别含本端 `query_data`、`query_stock`，不含异端工具；两边各经历 2 次模型请求、1 次被拒工具调用，最终查询与预览均为空，两库操作数和库存待办数均不变。原 Mango 页面文字仍透传模型的虚假成功，本轮已在 Fruits `86f68c1` 修复：本轮有工具调用且全部失败时改为明确未执行；新增回归与临时分类成品包复测通过。库存端原有澄清行为维持。脚本在 Fruits 忽略目录 `.temp/agent-11f/ForeignToolAcceptance.ps1`，尚未移入可移植验收套件。
 
 ## 尚未达到的 11F/11G 门槛
 
-1. 已完成同 userId=42 的双进程正例、双向令牌 401、同 sessionId/clientMessageId/操作 UUID 碰撞、双向停一端读取原回执、专号数据库账号交叉拒绝、两个独立模型模拟端点及单端配置关闭后反测、异端工具拒绝、Redis 分实例凭据与同名键隔离；尚未完成碰撞下的双向取消和他人单、真实引用令牌互换及权限/TTL 矩阵。共享 Redis ACL 不是当前分实例拓扑的验收结论，若未来要支持共享实例须另测。已启动四个专用数据库/Redis 容器，但后续 Docker 操作被自动审批以“工作区额度不足”拒绝；这是审批故障，并非对操作安全性的判定。恢复后须先核对并清理这些容器，再继续验收。
+1. 已完成同 userId=42 的双进程正例、双向令牌 401、同 sessionId/clientMessageId/操作 UUID 碰撞、双向停一端读取原回执、专号数据库账号交叉拒绝、两个独立模型模拟端点及单端配置关闭后反测、异端工具拒绝、Redis 分实例凭据与同名键隔离、他人单拒绝及同号取消互不影响；尚未完成真实引用令牌互换及权限/TTL 矩阵。共享 Redis ACL 不是当前分实例拓扑的验收结论，若未来要支持共享实例须另测。已启动四个专用数据库/Redis 容器，但后续 Docker 操作被自动审批以“工作区额度不足”拒绝；这是审批故障，并非对操作安全性的判定。恢复后须先核对并清理这些容器，再继续验收。
 2. 未取得真实模型的隔离凭据、端点和外发授权，中文三组及拒绝用例标记“未验证”；模型脚本成功不能记为真实模型通过。
 3. 内部只读制品地址和第三人独立下载未验证；当前只有本地候选文件仓库。版本冻结与空仓构建已通过，不能将本地路径写成正式接入地址。
 4. Onion 的 18 项模拟页面回归通过；第 19 项已对准隔离 Mango `35100` 和合成账号 42 尝试重跑，但 Playwright 在启动本机 Edge 时立即报 `browserType.launch: Target page, context or browser has been closed`，用例未执行到登录或 API，不能记通过。真实 Mango HTTP 查询已用同账号直接通过，不能替代浏览器用例。V19 旧单升级回退和 V2/V3 缓存滚动兼容未完成；双进程停机已验证原回执读取，尚未验证停一端后另一端完整模型主例。按原方案第 10 节，这些项目维持 11F 阻断状态，11G 最终交接不得标“完成”。
+
+## 需要用户提供的外部条件
+
+1. 恢复工作区自动审批额度，或提供具备等效权限的隔离环境。额度恢复后由执行方核对并清理四个专用测试容器 `mango-agent-it-11f`、`inventory-agent-it-11f`、`mango-agent-redis-11f`、`inventory-agent-redis-11f` 及网络 `agent-11f-net`；剩余 Docker 故障演练和 Onion Edge 用例也依赖可用审批。不要在尚需复测时提前清理容器。
+2. 为真实中文验收提供 Mango 与库存各自的 Responses 兼容隔离端点、模型名和不同凭据，并明确允许发送合成请求。凭据请保存在本地忽略目录，例如 `inventory-demo/.local/real-model.env` 或作业密钥；仅告知路径，不在聊天、仓库、构建包或报告中粘贴密钥。若只提供一套，单端语义可测，双端隔离仍未通过。
+3. 为 11G 提供内部候选 Maven 仓库地址，以及上传候选制品和另一独立环境只读下载所需的访问方式；密钥仍放本地忽略目录或作业密钥。当前本地候选文件仓库不能代替这项验收。
 
 ## 启用与回退边界
 
