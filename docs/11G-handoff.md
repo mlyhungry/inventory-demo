@@ -72,7 +72,7 @@ mvn -s (Join-Path $bundle 'settings.xml') "-Dmaven.repo.local=$PWD/.local/handof
 
 ## 4. 双项目与回退证据
 
-本地双应用证据见 [11F 记录](11F-local-validation.md)：相同用户 ID `42` 下，JWT 双向互换均 401；同 session UUID、消息号和操作 UUID 的历史、工具、授权、操作和回执留在各自项目；两套 MySQL/Redis 凭据交叉拒绝，两个模型端点和密钥不会串用；各停一端应用、MySQL/Redis 或模型端点，另一端主例仍运行。Mango `1350134` 干净检出完整回归 198 项（13 项既有条件跳过），Onion Edge 对该候选 20/20、提取前旧包 20/20；用户类型变化后旧 JWT 立即失效、新低权限令牌不能重放旧引用。提取前旧包与 `86f68c1` 候选的 V19 个人待办和回执双向切换已实测；`1350134` 的双向包切换未重做。库存开关回退时，`INV_RESTOCK_ENABLED=false` 阻止新预览与未提交确认、保留 GET/取消和已成功回执；`INV_AGENT_ENABLED=false` 停止新聊天。Mango 回退到旧包时保留 V19 和成功回执，让带 v4 引用的客户端重新查询。
+本地双应用证据见 [11F 记录](11F-local-validation.md)：相同用户 ID `42` 下，JWT 双向互换均 401；同 session UUID、消息号和操作 UUID 的历史、工具、授权、操作和回执留在各自项目；两套 MySQL/Redis 凭据交叉拒绝，两个模型端点和密钥不会串用；各停一端应用、MySQL/Redis 或模型端点，另一端主例仍运行。Mango `1350134` 干净检出完整回归 198 项（13 项既有条件跳过），Onion Edge 对该候选 20/20、提取前旧包 20/20；用户类型变化后旧 JWT 立即失效、新低权限令牌不能重放旧引用。提取前旧包与最终 `1350134` 候选的 V19 个人待办、回执双向切换和重复确认已实测。库存开关回退时，`INV_RESTOCK_ENABLED=false` 阻止新预览与未提交确认、保留 GET/取消和已成功回执；`INV_AGENT_ENABLED=false` 停止新聊天。Mango 回退到旧包时保留 V19 和成功回执，让带 v4 引用的客户端重新查询。
 
 新环境若只运行第 1–3 节，证明**单独接入和库存主例可复现**；不能因此声称同 ID 双项目、Mango 回退、Onion 页面在新环境也通过。双端复验须额外使用 `apps/` 下经摘要核对的 Mango 包、独立 Mango MySQL/Redis 与测试身份，按 11F 记录逐项执行。不要为了复现库存而接入 Mango 数据源或复制 Mango 身份密钥。
 
