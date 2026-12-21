@@ -20,4 +20,4 @@ JWT 鉴权入口位于应用 context path `/inventory` 下：`POST /agent/sessio
 
 模型模式设为 `INV_MODEL_MODE=responses` 时，必须同时提供独立的 `INV_MODEL_BASE_URL`、`INV_MODEL_NAME` 和 `INV_MODEL_API_KEY`；端点须为 HTTPS 或本机隔离模拟服务。未配置时保持默认 `disabled`。本地模拟端点与脚本 Provider 验证协议和确定性业务结果，不能替代真实模型中文理解验收。完整本地证据与剩余验收条件见 [11F 本地验证记录](docs/11F-local-validation.md)。
 
-分实例 Redis 凭据与同名键验收脚本见 [acceptance 说明](acceptance/README.md)。
+第三人按本地 ZIP、独立缓存及专用 MySQL/Redis 复现最小消费者与库存主例，见 [11G 交接说明](docs/11G-handoff.md)。分实例 Redis 凭据与同名键验收脚本见 [acceptance 说明](acceptance/README.md)。
