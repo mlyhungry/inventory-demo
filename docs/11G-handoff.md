@@ -6,7 +6,7 @@
 
 | 交付件 | 位置和用途 |
 |---|---|
-| 公共库 | 工作区 `../agent-local-release/agent-0.2.0-rc.2.zip`；解压后有 `com/` 文件仓库、`settings.xml`、`consumer/` 最小消费者和 `README.md` |
+| 公共库 | 工作区 `../agent-local-release/agent-0.2.0-rc.2.zip`。解压后有 `com/` 文件仓库、`settings.xml`、`consumer/` 最小消费者、`接入指南.md` 和 `examples/read-only-query/` |
 | 库存项目 | 本独立 Git 仓库；只声明 `agent-core` 与可选 `agent-responses` 的 GAV，不引用 Fruits reactor 或 Mango 类 |
 | Mango 回归包 | `../agent-local-release/apps/`；仅用于隔离回归与回退演练，不是库存依赖 |
 | 验收记录 | [11F 本地验证记录](11F-local-validation.md)，含已执行结果、失败边界与未验证项 |
@@ -25,7 +25,7 @@ Get-FileHash -Algorithm SHA256 ./agent-0.2.0-rc.2.zip
 mvn -s (Join-Path $bundle 'settings.xml') "-Dmaven.repo.local=$bundle/.consumer-m2" -f (Join-Path $bundle 'consumer/pom.xml') clean verify
 ```
 
-当前 ZIP SHA-256 为 `F0A6ECD44B4ED07861DB4D6763ED6062817F97F54B336420F149DC1F5B510CC3`。最小消费者应为 **1 项通过、0 失败/跳过**。检查 `$bundle/.consumer-m2/com/mm/fruits` 下两份 JAR/POM 的 SHA-256 与包内 `README.md` 一致，两个 `_remote.repositories` 均写 `agent-local-release`。若仅靠旧缓存能成功、缺件时仍通过、或解析来源不是该文件仓库，B1 不通过。公开 Maven 插件和第三方依赖可来自正常镜像；公共 GAV 必须来自此包。
+当前 ZIP SHA-256 为 `1B5AFE5EEFFCEE54BFA5B0BAFC089C1CEB357B541CA2CC4EAFE92EAADCEC1356`。该打包加入第三方接入指南和只读示例，Maven 仓库文件的摘要与 11F 验收时一致。最小消费者应为 **1 项通过、0 失败/跳过**。检查 `$bundle/.consumer-m2/com/mm/fruits` 下两份 JAR/POM 的 SHA-256 与包内 `README.md` 一致，两个 `_remote.repositories` 均写 `agent-local-release`。若仅靠旧缓存能成功、缺件时仍通过、或解析来源不是该文件仓库，B1 不通过。公开 Maven 插件和第三方依赖可来自正常镜像，公共 GAV 必须来自此包。
 
 版本清单：`agent-core:0.2.0-rc.2` JAR `5BCF9C37761F75FE60442290B938BF24533A9689AF88319713F75CD6EB623630`，`agent-responses:0.2.0-rc.2` JAR `E8808BA0AD059E3CD3E72D32346C65E4464DC416D4AF604C53D5D968CCCA27E5`。POM 摘要、冻结源码提交与构建边界见包内 `README.md`。库存兼容表：Java 21 + MySQL 8 + Redis 7 + 库存迁移 V1–V3.3；Mango 候选 `1350134` 仍用 V19，旧 `86f68c1` 留作原回退演练基线；提取前 Mango 可读旧 v2 引用，直接读候选 v4 引用会返回 602，调用方应重新查询，不能把它当成成功结果。
 
