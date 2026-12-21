@@ -58,6 +58,10 @@
 
 恢复权限后，用本机 Edge 对正在运行的隔离 Mango 后端重跑 Onion `e2e/agent-session.spec.ts`：19/19 通过，其中 18 项页面模拟接口用例、1 项真实登录并调用 Mango `query/data` 的用例；真实用例返回本人房间汇总 1 行，账单与关联查询也通过。该结果不等于库存前端验收，库存按方案无前端。
 
+库存授权版本实测：合成用户 44 保持 `stock_planner` 角色和 B 仓授权，先查询 1 行生成逐行引用，再仅将该测试授权的 `auth_version` 从 1 改为 2。原会话、原结果版本与原令牌尝试预览返回 HTTP 409，未创建补货单；测试库中的用户 44 授权版本保持 2，供后续测试按当前状态读取。脚本在 Fruits 忽略目录 `.temp/agent-11f/GrantVersionReference.ps1`。
+
+库存关闭开关的回滚演练：先在正常成品包创建一张 3 行 `PREPARED` 预览，再停止该应用，使用同一数据库与 Redis、同一成品包以 `INV_RESTOCK_ENABLED=false`、`INV_AGENT_ENABLED=false` 和模型停用模式启动。原预览 GET 仍为 `PREPARED`，确认返回 HTTP 409，复查仍为 `PREPARED`；旧 `SUCCEEDED` 操作号仍能 GET 到原回执、总件数 17。该演练验证了配置回滚时的写入拦截及回执读取，尚未替代 Mango 旧版本包回退和 V2/V3 缓存滚动演练。脚本在 Fruits 忽略目录 `.temp/agent-11f/InventoryRollback.ps1`。
+
 2026-12-21 用户调整本步验收范围：真实模型中文用例**跳过**，不记通过；11G 使用可搬运的本地 Maven 文件仓库，不等待内部制品库地址。隔离四容器已在提高权限后核对仍运行，先前自动审批额度阻断已解除。后续须按本节剩余项目继续测试，完成后清理专用资源。
 
 本地包在工作区 `agent-local-release/agent-0.2.0-rc.2/`，压缩包为工作区 `agent-local-release/agent-0.2.0-rc.2.zip`。`README.md`、`settings.xml` 与 `com/` Maven 树随包交付。复制到独立目录、设置 `AGENT_LOCAL_REPO_URI` 后，以全新 `.local/local-release-m2` 缓存执行库存 `package -DskipTests` 成功；缓存 `_remote.repositories` 对两份 JAR/POM 均指向 `agent-local-release`，两个缓存 JAR 的 SHA-256 与冻结清单一致。这是本地目录读包的实际验证；此前的 B0/B1 双空缓存、缺件负例和全量测试记录仍分别有效。
