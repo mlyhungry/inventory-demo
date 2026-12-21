@@ -19,3 +19,5 @@ Java 21、Maven 3.9。当前候选制品只在 Fruits 工作区的隔离文件�
 JWT 鉴权入口位于应用 context path `/inventory` 下：`POST /agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{sid}/messages`、`DELETE /agent/sessions/{sid}` 管理本人会话；`POST /agent/chat` 接收 `{sessionId,clientMessageId,message,continueSession,baseResultVersion}`；`POST /agent/chat/{clientMessageId}/cancel` 的请求体为 `{sessionId}`。`POST /agent/actions/operations` 接收 `{sessionId,clientMessageId,resultVersion,referenceToken}`；`GET /agent/actions/operations/{id}` 查状态与回执；`POST /agent/actions/operations/{id}/confirm` 和 `/cancel` 只接受用户显式调用。模型仅能触发查询和预览。`INV_AGENT_ENABLED` 控制新聊天；`INV_RESTOCK_ENABLED` 控制预览和确认；关闭时 GET、取消及已提交回执仍可用。同消息号同请求重试优先恢复数据库中的原查询或操作状态，不再调用模型。
 
 模型模式设为 `INV_MODEL_MODE=responses` 时，必须同时提供独立的 `INV_MODEL_BASE_URL`、`INV_MODEL_NAME` 和 `INV_MODEL_API_KEY`；端点须为 HTTPS 或本机隔离模拟服务。未配置时保持默认 `disabled`。本地模拟端点与脚本 Provider 验证协议和确定性业务结果，不能替代真实模型中文理解验收。完整本地证据与剩余验收条件见 [11F 本地验证记录](docs/11F-local-validation.md)。
+
+分实例 Redis 凭据与同名键验收脚本见 [acceptance 说明](acceptance/README.md)。
