@@ -151,6 +151,23 @@ class RestockOperationServiceTest {
         assertEquals(0L, count("inv_todo"));
     }
 
+    @Test
+    void previewAcceptsTwentyCompleteRowsAndRejectsTwentyOneWithoutTruncation() {
+        for (long id = 200; id < 217; id++) stock(id, 2, 1, 5, 10);
+        var twenty = sessions.query("42", sid, "twenty-query", null, null, null);
+        assertEquals(20, twenty.rows().size());
+        var preview = operations.preview("42", sid, "twenty-preview",
+                twenty.resultVersion(), twenty.referenceToken());
+        assertEquals(20, preview.preview().size());
+        stock(217, 2, 1, 5, 10);
+        var twentyOne = sessions.query("42", sid, "twenty-one-query", null, null, null);
+        assertEquals(21, twentyOne.rows().size());
+        assertThrows(AgentQueryException.class, () -> operations.preview("42", sid, "twenty-one-preview",
+                twentyOne.resultVersion(), twentyOne.referenceToken()));
+        assertEquals(1L, count("inv_operation"));
+        assertEquals(0L, count("inv_todo"));
+    }
+
     private RestockOperationService.View preview(String key) {
         return operations.preview("42", sid, key, m2.resultVersion(), m2.referenceToken());
     }
