@@ -66,6 +66,10 @@
 
 双向进程独立主例：停止 Mango 应用进程及其本机模型模拟端点后，库存独立完成 M1=3、M2=2、M3=2 行待确认预览、用户显式确认及 17 件成功回执，库存模型端点恰好 6 次调用；停库存应用进程及其模型端点后，Mango 独立完成模型 `query_data` 工具查询，得到当前用户 1 行房间编号和本端短期引用，Mango 模型端点恰好 2 次调用。脚本分别在 Fruits 忽略目录 `.temp/agent-11f/InventorySolo.ps1` 与 `MangoSolo.ps1`。这两次是应用进程停机隔离，数据库、Redis 单端故障隔离另测。
 
+基础设施隔离补测：暂停 Mango 专用 MySQL 与 Redis 容器期间，库存三轮仍为 3/2/2 行，确认回执 17 件，模型 6 次；暂停库存专用 MySQL 与 Redis 容器期间，Mango 仍得到 1 行房间与本端引用，模型 2 次。两次均在 `finally` 中解除暂停，并核对容器运行。库存模型端点单独关闭、Mango 端可调用以及反方向已在上文“双端模型配置隔离”验证。
+
+故障演练中的环境事故与恢复：首次用 `docker stop` 停专用库存 MySQL/Redis 时，未先核对其 `AutoRemove=true`，停止后两容器及匿名数据卷被自动删除，`docker start` 无法恢复。Mango 在库存基础设施离线期间仍完成 1 行房间查询与 2 次模型调用，但原库存测试库中的会话、操作及回执不再存在。随后用相同本机端口和**具名卷**重建两容器；库存 MySQL 从空库重新应用 7 个 Flyway 迁移到 V3.3，重新建立 `inventory_it` 专号、3 条合成授权和 6 行库存。重建命令第一次传入 Redis 口令时出现 PowerShell 拼接变量解析错误，表现为查询有行但无引用、分 Redis 验收失败；修正容器口令后，`ownAuth=2 crossAuthDenied=2 sameKeyIndependent=true` 通过，库存成品包重新完成 3/2/2 行、用户确认、17 件回执。用本地制品包、新缓存和当前专用 MySQL/Redis 再跑 `mvn clean verify`，H2 26 项与 MySQL/Redis 4 项均失败 0、错误 0、跳过 0。旧库操作号只属于删除前的历史证据，后续测试不得假设它们仍存在；本段不把环境事故当作产品测试通过。
+
 2026-12-21 用户调整本步验收范围：真实模型中文用例**跳过**，不记通过；11G 使用可搬运的本地 Maven 文件仓库，不等待内部制品库地址。隔离四容器已在提高权限后核对仍运行，先前自动审批额度阻断已解除。后续须按本节剩余项目继续测试，完成后清理专用资源。
 
 本地包在工作区 `agent-local-release/agent-0.2.0-rc.2/`，压缩包为工作区 `agent-local-release/agent-0.2.0-rc.2.zip`。`README.md`、`settings.xml` 与 `com/` Maven 树随包交付。复制到独立目录、设置 `AGENT_LOCAL_REPO_URI` 后，以全新 `.local/local-release-m2` 缓存执行库存 `package -DskipTests` 成功；缓存 `_remote.repositories` 对两份 JAR/POM 均指向 `agent-local-release`，两个缓存 JAR 的 SHA-256 与冻结清单一致。这是本地目录读包的实际验证；此前的 B0/B1 双空缓存、缺件负例和全量测试记录仍分别有效。
