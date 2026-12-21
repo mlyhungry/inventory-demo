@@ -66,7 +66,7 @@ $env:INV_IT_REDIS_PASSWORD = $redis
 mvn -s (Join-Path $bundle 'settings.xml') "-Dmaven.repo.local=$PWD/.local/handoff-m2" clean verify
 ```
 
-预期 **31 项，失败 0、错误 0、跳过 0**：26 项 H2 单测，5 项真实 MySQL/Redis 集成测试。`InventoryHttpMySqlIT` 真实 HTTP/JWT/Responses 模拟端点主例核对 M1=3 行、M2=2 行、M3=待确认预览、用户显式确认后的 17 件回执、模型 6 次调用、待确认前 0 待办；`ResponseDropRecoveryMySqlIT` 将确认已成功后的响应 3 次改为 502，按原 O 读取并重试，再重启应用后重复，最终 3 头 3 行、孤儿 0；`RestockOperationMySqlIT` 运行 20 并发与事务回滚。上述模拟端点只验证协议与业务约束，不证明真实模型中文理解。
+预期 **33 项，失败 0、错误 0、跳过 0**：28 项 H2 单测，5 项真实 MySQL/Redis 集成测试。`InventoryHttpMySqlIT` 真实 HTTP/JWT/Responses 模拟端点主例核对 M1=3 行、M2=2 行、M3=待确认预览、用户显式确认后的 17 件回执、模型 6 次调用、待确认前 0 待办；`ResponseDropRecoveryMySqlIT` 将确认已成功后的响应 3 次改为 502，按原 O 读取并重试，再重启应用后重复，最终 3 头 3 行、孤儿 0；`RestockOperationMySqlIT` 运行 20 并发，H2 测试在三处写入时点注入事务异常并核对回滚。上述模拟端点只验证协议与业务约束，不证明真实模型中文理解。
 
 核对 `flyway_schema_history` 最新成功版本为 `3.3`，重复运行 `clean verify` 应不重复迁移。库存 `target/inventory-demo-0.1.0.jar` 解包后，`BOOT-INF/lib/` 中两份公共 JAR 各一份且摘要与上表一致。记录 JDK/Maven、Git 提交、ZIP 和四份制品 SHA、`_remote.repositories`、Flyway 版本、测试 XML 汇总和失败日志的脱敏摘要。不要复制 JWT、Redis/MySQL 口令、原始模型请求或完整引用令牌。
 
@@ -93,7 +93,7 @@ mvn -s (Join-Path $bundle 'settings.xml') "-Dmaven.repo.local=$PWD/.local/handof
 
 ## 判定与待办
 
-本地已验证：冻结公共实现可被最小消费者和独立库存项目从本地文件仓库消费，库存真实 MySQL/Redis 主链、确认丢响应恢复和 Redis 不可达时旧引用拒绝及成功回执读取通过，Mango 既有功能及隔离回退有测试证据。**第三人在另一台机器照本说明复跑尚未发生**，该项记未验证；当前 ZIP 在本机新缓存通过 B1，库存项目在本机隔离库通过 31/31。用户明确跳过真实模型三组，记“跳过、未验证”，不能归入 31 项或宣布真实模型通过。内部 Maven 仓库不在本步交付范围，本地 ZIP 是交付形式。尚未逐点覆盖所有事务中断位置与真实 Redis 容器重启后的连接恢复；这些缺口需在最终判定中列明，不以已有单测代替。
+本地已验证：冻结公共实现可被最小消费者和独立库存项目从本地文件仓库消费，库存真实 MySQL/Redis 主链、确认丢响应恢复和 Redis 不可达时旧引用拒绝及成功回执读取通过，Mango 既有功能及隔离回退有测试证据。**第三人在另一台机器照本说明复跑尚未发生**，该项记未验证；当前 ZIP 在本机新缓存通过 B1，库存项目在本机隔离库通过 33/33。用户明确跳过真实模型三组，记“跳过、未验证”，不能归入 33 项或宣布真实模型通过。内部 Maven 仓库不在本步交付范围，本地 ZIP 是交付形式。尚未逐点覆盖操作系统在事务内杀进程和真实 Redis 容器重启后的连接恢复；这些缺口需在最终判定中列明，不以已有单测代替。
 
 错误或疑似重复写入时，先停库存新确认入口，按原 O 查询 `inv_operation`、`inv_todo`、`inv_todo_line` 并对账；不可换消息号试探。保留脱敏证据后修复，再跑受影响分支与 Mango 回归。演练结束后先保存测试 XML、迁移版本和操作计数，再核对资源名称，只清理**本说明创建的**两个容器与卷：
 

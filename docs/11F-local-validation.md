@@ -13,7 +13,7 @@
 
 | 范围 | 已执行结果 | 边界 |
 |---|---|---|
-| 库存 `mvn clean verify` | 增加响应丢失恢复用例后，在专用 MySQL 8、Redis 7 上重新执行：31 项（H2 26、MySQL/Redis 5），失败 0、错误 0、跳过 0；专用库存库已迁移到 V3.3，重复迁移无变化 | 真实模型未启用 |
+| 库存 `mvn clean verify` | 增加响应丢失恢复及两个事务故障时点用例后，在专用 MySQL 8、Redis 7 上重新执行：33 项（H2 28、MySQL/Redis 5），失败 0、错误 0、跳过 0；专用库存库已迁移到 V3.3，重复迁移无变化 | 真实模型未启用 |
 | 三轮 HTTP 主例 | JWT → `/inventory/agent/chat` → Responses 本机模拟端点 → MySQL/Redis → 待确认预览 → 用户单独确认 → 原回执 GET；M1 三行，M2 两行且不含轮间新增行，M3 预览 2 行 17 件；6 次模型请求、3 次工具调用、待确认前 0 待办、确认后 1 待办 | 模拟端点按脚本选工具，不证明真实模型中文理解 |
 | 出站与假成功 | 六次协议请求均为 `store:false`，未包含 SKU、数据库口令或 JWT；`AgentEngine` 下一轮只见摘要且本地 result 为 null；模型纯文本声称成功仍得到 CLARIFY、0 待办 | 尚未针对真实兼容供应商逐一测试 |
 | 双端模型配置隔离 | Mango 与库存成品包分别指向本机不同的受控 Responses 端点，使用不同测试密钥和不同出站哨兵；每端先有 1 次成功调用。重启 Mango 且移除其模型密钥后，库存再成功调用一次；恢复 Mango 并关闭库存模型后，Mango 再成功调用一次。两端端点各累计 2 次，授权头全都只匹配本端密钥，请求体均 `store:false`、含本端哨兵、不含异端哨兵或两枚密钥；Mango 本机日志未检出两枚测试密钥 | 本机脚本在 Fruits 忽略目录 `.temp/agent-11f/DualModelAcceptance.ps1`、`ModelIsolationDisabled.ps1`，尚未整理成可移植验收套件；真实供应商和日志全链路未验证 |
@@ -76,13 +76,15 @@ Mango 包回退与缓存格式：从提取前提交 `c9c921f` 建立独立干净
 
 Redis 断连组合：同一测试在正常重启验证后再次关闭应用上下文，将本应用 Redis 指向不可达的 `127.0.0.1:1` 再启动；三张原 `SUCCEEDED` 操作均可通过 HTTP GET 取得与提交时一致的回执。携带断连前旧查询引用尝试新预览得到 HTTP 409，MySQL `inv_operation` 和 `inv_todo` 仍各为 3，模型调用次数未增加。该分支证明 Redis 不可达时不从失效引用扩大查询，也不影响已提交回执读取；它不模拟真实 Redis 容器重启时的连接池恢复。
 
+库存事务故障时点：`RestockOperationServiceTest` 在隔离 H2/MySQL 模式库中用仅测试类的触发器使第二条待办明细插入失败，此时第一条已插入；另在状态和回执更新前抛错，此时待办头与两条明细均已插入。两次原事务都回滚到 0 头、0 行、原操作 `PREPARED`，移除故障后沿同一 O 确认得到一张完整待办及 17 件回执。原有“明细表不可用”用例覆盖写头后第一条明细失败。上述是数据库语句异常，不等于操作系统在任意指令处杀进程。
+
 2026-12-21 用户调整本步验收范围：真实模型中文用例**跳过**，不记通过；11G 使用可搬运的本地 Maven 文件仓库，不等待内部制品库地址。隔离四容器已在提高权限后核对仍运行，先前自动审批额度阻断已解除。后续须按本节剩余项目继续测试，完成后清理专用资源。
 
 本地包在工作区 `agent-local-release/agent-0.2.0-rc.2/`，压缩包为工作区 `agent-local-release/agent-0.2.0-rc.2.zip`。`README.md`、`settings.xml` 与 `com/` Maven 树随包交付。复制到独立目录、设置 `AGENT_LOCAL_REPO_URI` 后，以全新 `.local/local-release-m2` 缓存执行库存 `package -DskipTests` 成功；缓存 `_remote.repositories` 对两份 JAR/POM 均指向 `agent-local-release`，两个缓存 JAR 的 SHA-256 与冻结清单一致。这是本地目录读包的实际验证；此前的 B0/B1 双空缓存、缺件负例和全量测试记录仍分别有效。
 
 11G 本地 ZIP 已加入 `consumer/` 最小消费者和接入 README，不包含消费工程的 `target` 或 `.acceptance-m2`。最终 ZIP SHA-256 为 `F0A6ECD44B4ED07861DB4D6763ED6062817F97F54B336420F149DC1F5B510CC3`，共 30 个 ZIP 条目。把最终 ZIP 另解压到库存项目忽略目录 `.local/zip-extract-11g`，在该目录用全新 `.consumer-m2` 缓存执行 `consumer` 的 `clean verify`：1 项通过，失败/错误/跳过 0。两份公共 JAR/POM 的 `_remote.repositories` 均为 `agent-local-release`，SHA-256 分别与冻结清单四项一致。该测试不使用 Fruits reactor 或生产者 Maven 缓存；尚未在另一台机器由第三人复跑。具体命令见 [11G 交接说明](11G-handoff.md)。
 
-再用同一**解压后的 ZIP** 作为库存 Maven 文件仓库、另一份全新 `.local/zip-inventory-m2` 缓存，连接现有专用库存 MySQL/Redis 执行库存 `clean verify`：31 项，失败/错误/跳过 0。缓存中两个 GAV 的 JAR/POM 来源各自指向 `agent-local-release`，JAR 摘要与冻结清单一致；新 `inventory-demo-0.1.0.jar` 的 `BOOT-INF/lib` 中 `agent-core` 和 `agent-responses` 各一份。它证明当前机器从**最终 ZIP** 出发可以完成最小 B1 和库存主例，仍不等同于另一台机器第三人复现。
+再用同一**解压后的 ZIP** 作为库存 Maven 文件仓库、另一份全新 `.local/zip-inventory-m2` 缓存，连接现有专用库存 MySQL/Redis 执行库存 `clean verify`；增加故障时点后复跑为 33 项，失败/错误/跳过 0。缓存中两个 GAV 的 JAR/POM 来源各自指向 `agent-local-release`，JAR 摘要与冻结清单一致；新 `inventory-demo-0.1.0.jar` 的 `BOOT-INF/lib` 中 `agent-core` 和 `agent-responses` 各一份。它证明当前机器从**最终 ZIP** 出发可以完成最小 B1 和库存主例，仍不等同于另一台机器第三人复现。
 
 1. 已完成同 userId=42 的双进程正例、双向令牌 401、同 sessionId/clientMessageId/操作 UUID 碰撞、双向停一端读取原回执、专号数据库账号交叉拒绝、两个独立模型模拟端点及单端配置关闭后反测、异端工具拒绝、Redis 分实例凭据与同名键隔离、他人单拒绝及同号取消互不影响；真实引用令牌互换及跨项目、跨用户、跨会话、错误语义字段已补测；真实 HTTP 的同角色授权版本变化和自然 TTL 到期均已补测；Mango 动态角色撤销仍待补测。共享 Redis ACL 不是当前分实例拓扑的验收结论，若未来要支持共享实例须另测。四个专用数据库/Redis 容器已核对运行，完成剩余演练后须清理。
 2. 用户明确跳过真实模型中文三组及拒绝用例；这些用例标记“跳过，未验证”，模拟端点结果不当作真实模型通过。

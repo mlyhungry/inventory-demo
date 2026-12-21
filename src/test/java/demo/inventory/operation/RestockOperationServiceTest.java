@@ -9,6 +9,7 @@ import demo.inventory.query.StockSnapshotQueryService;
 import demo.inventory.security.WarehouseScopeService;
 import org.flywaydb.core.Flyway;
 import org.h2.jdbcx.JdbcDataSource;
+import org.h2.api.Trigger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,9 +17,12 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import java.time.Duration;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -117,6 +121,56 @@ class RestockOperationServiceTest {
         assertThrows(RuntimeException.class, () -> operations.confirm("42", first.operationId()));
         assertEquals(0L, count("inv_todo"));
         assertEquals("PREPARED", operations.get("42", first.operationId()).status());
+    }
+
+    @Test
+    void secondLineFailureRollsBackFirstLineHeaderAndReceipt() {
+        var pending = preview("m3");
+        FailSecondLine.calls.set(0);
+        jdbc.execute("CREATE TRIGGER fail_second_line BEFORE INSERT ON inv_todo_line FOR EACH ROW CALL '"
+                + FailSecondLine.class.getName() + "'");
+        assertThrows(RuntimeException.class, () -> operations.confirm("42", pending.operationId()));
+        assertEquals(2, FailSecondLine.calls.get());
+        assertEquals(0L, count("inv_todo"));
+        assertEquals(0L, count("inv_todo_line"));
+        assertEquals("PREPARED", operations.get("42", pending.operationId()).status());
+        jdbc.execute("DROP TRIGGER fail_second_line");
+        assertEquals("SUCCEEDED", operations.confirm("42", pending.operationId()).status());
+        assertEquals(1L, count("inv_todo"));
+        assertEquals(2L, count("inv_todo_line"));
+    }
+
+    @Test
+    void receiptUpdateFailureRollsBackAllInsertedRows() {
+        var pending = preview("m3");
+        FailOperationUpdate.calls.set(0);
+        jdbc.execute("CREATE TRIGGER fail_operation_update BEFORE UPDATE ON inv_operation FOR EACH ROW CALL '"
+                + FailOperationUpdate.class.getName() + "'");
+        assertThrows(RuntimeException.class, () -> operations.confirm("42", pending.operationId()));
+        assertEquals(1, FailOperationUpdate.calls.get());
+        assertEquals(0L, count("inv_todo"));
+        assertEquals(0L, count("inv_todo_line"));
+        assertEquals("PREPARED", operations.get("42", pending.operationId()).status());
+        jdbc.execute("DROP TRIGGER fail_operation_update");
+        var confirmed = operations.confirm("42", pending.operationId());
+        assertEquals("SUCCEEDED", confirmed.status());
+        assertEquals(17, confirmed.receipt().totalQty());
+        assertEquals(confirmed.receipt(), operations.get("42", pending.operationId()).receipt());
+    }
+
+    public static final class FailSecondLine implements Trigger {
+        static final AtomicInteger calls = new AtomicInteger();
+        public void fire(Connection connection, Object[] oldRow, Object[] newRow) throws SQLException {
+            if (calls.incrementAndGet() == 2) throw new SQLException("synthetic second-line failure");
+        }
+    }
+
+    public static final class FailOperationUpdate implements Trigger {
+        static final AtomicInteger calls = new AtomicInteger();
+        public void fire(Connection connection, Object[] oldRow, Object[] newRow) throws SQLException {
+            calls.incrementAndGet();
+            throw new SQLException("synthetic receipt-update failure");
+        }
     }
 
     @Test
