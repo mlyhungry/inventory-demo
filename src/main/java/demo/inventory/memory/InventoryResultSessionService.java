@@ -160,13 +160,27 @@ public class InventoryResultSessionService {
     public List<QueryReply> history(String ownerId, String sessionId) {
         var scope = scopes.current(ownerId, "history", sessionId);
         requireState(ownerId, sessionId);
-        return jdbc.query("""
+        List<QueryReply> candidates = jdbc.query("""
                 SELECT display_json, authorization_version FROM inv_message
                 WHERE project_id = ? AND owner_id = ? AND session_id = ? AND direction = 'ASSISTANT'
                 ORDER BY message_id ASC
                 """, (rs, n) -> scope.authorizationVersion().equals(rs.getString("authorization_version"))
                 ? parseReply(rs.getString("display_json")) : null, projectId, ownerId, sessionId).stream()
                 .filter(java.util.Objects::nonNull).toList();
+        return candidates.stream().filter(reply -> currentlyVisible(reply, scope)).toList();
+    }
+
+    private boolean currentlyVisible(QueryReply reply, WarehouseScopeService.Scope scope) {
+        if (reply.snapshots() == null) return false;
+        var warehouses = scope.grants().stream().map(WarehouseScopeService.Grant::warehouse)
+                .collect(java.util.stream.Collectors.toSet());
+        for (var snapshot : reply.snapshots()) {
+            var current = jdbc.query("""
+                    SELECT warehouse_code FROM inv_stock WHERE project_id = ? AND stock_id = ?
+                    """, (rs, n) -> rs.getString(1), projectId, snapshot.stockId());
+            if (current.size() != 1 || !warehouses.contains(current.getFirst())) return false;
+        }
+        return true;
     }
 
     public QueryReply replayMessage(String ownerId, String sessionId, String clientMessageId,

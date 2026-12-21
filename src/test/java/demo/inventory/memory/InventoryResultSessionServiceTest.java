@@ -102,6 +102,15 @@ class InventoryResultSessionServiceTest {
     }
 
     @Test
+    void movedStockIsNotDisclosedThroughOldHistory() {
+        String sid = sessions.createSession("42");
+        sessions.query("42", sid, "m1", null, null, null);
+        assertEquals(1, sessions.history("42", sid).size());
+        jdbc.update("UPDATE inv_stock SET warehouse_code = 'B', version = version + 1 WHERE stock_id = 101");
+        assertTrue(sessions.history("42", sid).isEmpty());
+    }
+
+    @Test
     void cancellationDuringQueryPreventsLateResultPublication() {
         InventoryResultSessionService[] holder = new InventoryResultSessionService[1];
         var cancelingQuery = new StockSnapshotQueryService(queryEngine, named, manager, "inventory-demo") {
