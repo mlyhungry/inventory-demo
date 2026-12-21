@@ -135,6 +135,28 @@ class ResponseDropRecoveryMySqlIT {
             assertEquals(3L, count(jdbc, "inv_todo_line", project));
             assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM inv_todo_line l LEFT JOIN inv_todo t ON t.todo_id = l.todo_id WHERE t.todo_id IS NULL", Long.class));
             assertEquals(2, modelCalls.get());
+
+            // 以不可达的本机端口模拟本项目 Redis 断连；回执只读主库，旧引用不得静默退回全量。
+            app.close();
+            app = start(project, secret64, model.getAddress().getPort(), 1);
+            root = root(app);
+            for (int n = 0; n < 3; n++) {
+                assertEquals(committed.get(n), send(root + "/actions/operations/" + operations.get(n),
+                        token, "GET", null, 200).path("receipt"));
+            }
+            var unavailablePreview = client.send(HttpRequest.newBuilder(URI.create(root + "/actions/operations"))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(
+                            new demo.inventory.operation.RestockOperationController.PreviewRequest(
+                                    sid, "redis-unavailable", version, reference)))).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(409, unavailablePreview.statusCode(), unavailablePreview.body());
+            assertEquals("INVALID_OPERATION", mapper.readTree(unavailablePreview.body()).path("code").asText());
+            assertFalse(unavailablePreview.body().contains(reference));
+            assertFalse(unavailablePreview.body().contains(System.getenv("INV_IT_REDIS_PASSWORD")));
+            assertEquals(3L, count(jdbc, "inv_todo", project));
+            assertEquals(3L, count(jdbc, "inv_operation", project));
         } finally {
             if (dropper != null) dropper.stop(0);
             if (app != null) app.close();
@@ -150,6 +172,10 @@ class ResponseDropRecoveryMySqlIT {
     }
 
     private ServletWebServerApplicationContext start(String project, String secret, int modelPort) {
+        return start(project, secret, modelPort, Integer.parseInt(System.getenv("INV_IT_REDIS_PORT")));
+    }
+
+    private ServletWebServerApplicationContext start(String project, String secret, int modelPort, int redisPort) {
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(InventoryApplication.class)
                 .run("--server.port=0", "--inventory.agent.project-id=" + project,
                         "--inventory.agent.enabled=true", "--inventory.agent.restock-enabled=true",
@@ -160,7 +186,7 @@ class ResponseDropRecoveryMySqlIT {
                         "--spring.datasource.username=" + System.getenv("INV_IT_DB_USER"),
                         "--spring.datasource.password=" + System.getenv("INV_IT_DB_PASSWORD"),
                         "--spring.data.redis.url=redis://:" + System.getenv("INV_IT_REDIS_PASSWORD")
-                                + "@127.0.0.1:" + System.getenv("INV_IT_REDIS_PORT"),
+                                + "@127.0.0.1:" + redisPort,
                         "--spring.flyway.enabled=true");
     }
 
@@ -181,6 +207,7 @@ class ResponseDropRecoveryMySqlIT {
     private long count(JdbcTemplate jdbc, String table, String project) {
         String sql = "inv_todo_line".equals(table)
                 ? "SELECT COUNT(*) FROM inv_todo_line WHERE todo_id IN (SELECT todo_id FROM inv_todo WHERE project_id = ?)"
+                : "inv_operation".equals(table) ? "SELECT COUNT(*) FROM inv_operation WHERE project_id = ?"
                 : "SELECT COUNT(*) FROM inv_todo WHERE project_id = ?";
         return jdbc.queryForObject(sql, Long.class, project);
     }
